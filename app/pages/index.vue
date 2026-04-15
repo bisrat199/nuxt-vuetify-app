@@ -1,76 +1,222 @@
 <template>
-  <v-container class="py-10">
+  <v-container class="py-8 page-shell">
     <v-row class="mb-6" align="center" justify="space-between">
-      <v-col cols="12" md="8">
-        <h1 class="text-h3 font-weight-bold">Nuxt + Vuetify Starter</h1>
-        <p class="text-subtitle-1 text-medium-emphasis mt-2">
-          Quick baseline UI with a toolbar, cards, alert, and a small form input.
+      <v-col cols="12" md="9">
+        <h1 class="text-h4 font-weight-bold mb-2">Integrated Form Renderer</h1>
+        <p class="text-body-1 text-medium-emphasis mb-0">
+          The form renderer, viewer, and JSON playground are now integrated into this Nuxt page.
         </p>
       </v-col>
-      <v-col cols="12" md="4" class="d-flex md-justify-end">
-        <v-btn color="primary" size="large" prepend-icon="mdi-rocket-launch">
-          Deploy Ready
-        </v-btn>
-      </v-col>
     </v-row>
 
-    <v-alert type="success" variant="tonal" class="mb-6" title="Setup Complete">
-      Vuetify is installed and connected to your Nuxt app.
-    </v-alert>
+    <SchemaJsonPlaygroundPanel
+      v-model:json-text="jsonText"
+      panel-title="JSON Schema Playground"
+      sample-filename="sample.schema.json"
+      :parse-error="parseError"
+      :shape-warning="shapeWarning"
+      :reset-disabled="resetDisabled"
+      @render="handleRenderFromJson"
+      @reset="handleResetJson"
+    />
 
-    <v-row>
-      <v-col cols="12" md="4" v-for="item in cards" :key="item.title">
-        <v-card rounded="lg" elevation="2" class="h-100">
-          <v-card-title class="d-flex align-center ga-2">
-            <v-icon :icon="item.icon" color="primary" />
-            {{ item.title }}
-          </v-card-title>
-          <v-card-text class="text-medium-emphasis">{{ item.text }}</v-card-text>
-          <v-card-actions>
-            <v-btn variant="text" color="primary">Explore</v-btn>
-          </v-card-actions>
-        </v-card>
-      </v-col>
-    </v-row>
-
-    <v-card class="mt-8" rounded="lg" elevation="1">
-      <v-card-title>Quick Demo Form</v-card-title>
-      <v-card-text>
-        <v-text-field
-          v-model="projectName"
-          label="Project name"
-          placeholder="My Nuxt Vuetify App"
-          variant="outlined"
-          prepend-inner-icon="mdi-folder-outline"
+    <v-row class="mt-6" dense>
+      <v-col cols="12" lg="7">
+        <FormRenderer
+          :fields="appliedConfig.fields"
+          :sections="appliedConfig.sections"
+          :initial-payload="appliedConfig.submission_create_request.payload"
+          submit-button-text="Submit"
+          reset-button-text="Reset"
+          @submit="handleSubmit"
+          @payload-update="handlePayloadUpdate"
         />
-        <p class="text-body-2 text-medium-emphasis mb-0">
-          Current value: <strong>{{ projectName || 'Not set yet' }}</strong>
-        </p>
-      </v-card-text>
+      </v-col>
+      <v-col cols="12" lg="5">
+        <h2 class="text-h6 mb-3">Payload Preview</h2>
+        <FormViewer
+          :fields="appliedConfig.fields"
+          :sections="appliedConfig.sections"
+          :payload="livePayload"
+        />
+      </v-col>
+    </v-row>
+
+    <v-card rounded="lg" class="mt-6 pa-4">
+      <h3 class="text-subtitle-1 font-weight-bold mb-2">Last Submitted Payload</h3>
+      <pre class="payload-preview">{{ JSON.stringify(lastSubmittedPayload, null, 2) }}</pre>
     </v-card>
   </v-container>
 </template>
 
 <script setup lang="ts">
-import { ref } from 'vue'
+import type { DynamicFieldDefinition } from '@/composables/useDynamicForm';
+import FormRenderer from '~/components/formRenderer/index.vue';
+import FormViewer from '~/components/formRenderer/FormViewer.vue';
+import SchemaJsonPlaygroundPanel from '~/components/formRenderer/SchemaJsonPlaygroundPanel.vue';
 
-const projectName = ref('nuxt-vuetify-app')
+type LayoutSectionField = { key: string; span?: number };
+type LayoutSection = { title: string; description?: string; fields: (string | LayoutSectionField)[]; columns?: number };
+type FormDocument = {
+  fields: DynamicFieldDefinition[];
+  sections: LayoutSection[];
+  submission_create_request: {
+    payload: Record<string, unknown>;
+  };
+};
 
-const cards = [
-  {
-    title: 'Routing',
-    text: 'Nuxt file-based routing is active using the pages directory.',
-    icon: 'mdi-map-marker-path'
+const sampleDocument: FormDocument = {
+  fields: [
+    {
+      key: 'full_name',
+      label: 'Full Name',
+      type: 'string',
+      placeholder: 'Enter full name',
+      constraints: { required: true, min_length: 3 },
+    },
+    {
+      key: 'email',
+      label: 'Email',
+      type: 'email',
+      placeholder: 'name@example.com',
+      constraints: { required: true },
+    },
+    {
+      key: 'preferred_contact',
+      label: 'Preferred Contact',
+      type: 'enum',
+      constraints: {
+        required: true,
+        enum: ['email', 'phone'],
+        enum_labels: { email: 'Email', phone: 'Phone' },
+      },
+    },
+    {
+      key: 'phone',
+      label: 'Phone Number',
+      type: 'phone',
+      placeholder: '+251 9xx xxx xxx',
+      constraints: { required: true, min_length: 9 },
+      visible_if: { field: 'preferred_contact', equals: 'phone' },
+    },
+    {
+      key: 'subscribe',
+      label: 'Subscribe to updates',
+      type: 'boolean',
+    },
+    {
+      key: 'interests',
+      label: 'Interests',
+      type: 'multi_enum',
+      constraints: {
+        enum: ['product_updates', 'security', 'events'],
+        enum_labels: {
+          product_updates: 'Product Updates',
+          security: 'Security',
+          events: 'Events',
+        },
+      },
+      enabled_if: { field: 'subscribe', equals: true },
+    },
+    {
+      key: 'notes',
+      label: 'Notes',
+      type: 'text',
+      placeholder: 'Any extra details...',
+      constraints: { max_length: 400 },
+    },
+  ],
+  sections: [
+    {
+      title: 'Step 1: Contact',
+      description: 'Enter basic contact details.',
+      fields: ['full_name', 'email', 'preferred_contact', 'phone'],
+      columns: 2,
+    },
+    {
+      title: 'Step 2: Preferences',
+      description: 'Set your options and notes.',
+      fields: ['subscribe', 'interests', 'notes'],
+      columns: 2,
+    },
+  ],
+  submission_create_request: {
+    payload: {
+      preferred_contact: 'email',
+      subscribe: true,
+      interests: ['product_updates'],
+    },
   },
-  {
-    title: 'UI System',
-    text: 'Vuetify components, themes, and icons are now fully wired.',
-    icon: 'mdi-view-dashboard-outline'
-  },
-  {
-    title: 'Type Safety',
-    text: 'TypeScript support remains enabled for faster confident changes.',
-    icon: 'mdi-shield-check-outline'
+};
+
+const sampleJson = JSON.stringify(sampleDocument, null, 2);
+const jsonText = ref(sampleJson);
+const parseError = ref<string | null>(null);
+const shapeWarning = ref<string | null>(null);
+const appliedConfig = ref<FormDocument>(structuredClone(sampleDocument));
+const livePayload = ref<Record<string, unknown>>(structuredClone(sampleDocument.submission_create_request.payload));
+const lastSubmittedPayload = ref<Record<string, unknown>>({});
+
+const resetDisabled = computed(() => jsonText.value === sampleJson);
+
+const isValidDocument = (data: unknown): data is FormDocument => {
+  if (!data || typeof data !== 'object') return false;
+  const doc = data as Partial<FormDocument>;
+  return (
+    Array.isArray(doc.fields) &&
+    Array.isArray(doc.sections) &&
+    typeof doc.submission_create_request === 'object' &&
+    doc.submission_create_request !== null &&
+    typeof doc.submission_create_request.payload === 'object' &&
+    doc.submission_create_request.payload !== null
+  );
+};
+
+const handleRenderFromJson = () => {
+  parseError.value = null;
+  shapeWarning.value = null;
+
+  try {
+    const parsed = JSON.parse(jsonText.value) as unknown;
+    if (!isValidDocument(parsed)) {
+      shapeWarning.value = 'Expected keys: fields[], sections[], submission_create_request.payload.';
+      return;
+    }
+
+    appliedConfig.value = structuredClone(parsed);
+    livePayload.value = structuredClone(parsed.submission_create_request.payload);
+  } catch (error) {
+    parseError.value = error instanceof Error ? error.message : 'Invalid JSON';
   }
-]
+};
+
+const handleResetJson = () => {
+  jsonText.value = sampleJson;
+  appliedConfig.value = structuredClone(sampleDocument);
+  livePayload.value = structuredClone(sampleDocument.submission_create_request.payload);
+  lastSubmittedPayload.value = {};
+  parseError.value = null;
+  shapeWarning.value = null;
+};
+
+const handlePayloadUpdate = (payload: Record<string, unknown>) => {
+  livePayload.value = payload;
+};
+
+const handleSubmit = (payload: Record<string, unknown>) => {
+  lastSubmittedPayload.value = payload;
+};
 </script>
+
+<style scoped>
+.page-shell {
+  max-width: 1240px;
+}
+
+.payload-preview {
+  margin: 0;
+  white-space: pre-wrap;
+  word-break: break-word;
+  font-size: 13px;
+}
+</style>
